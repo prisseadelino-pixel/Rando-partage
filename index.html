@@ -79,6 +79,8 @@
         .btn-main { width: 100%; padding: 14px; border-radius: 14px; font-weight: 600; font-size: 0.95rem; border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; }
         .btn-start { background: #0f172a; color: white; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.2); }
         .btn-start.active { background: #e11d48; }
+        .btn-pause { background: #d97706; color: white; display: none; }
+        .btn-pause.paused { background: #16a34a; }
 
         #parcours-modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); z-index: 6000; justify-content: center; align-items: flex-end; }
         .modal-content { background: white; width: 100%; max-height: 85vh; border-top-left-radius: 24px; border-top-right-radius: 24px; padding: 20px; overflow-y: auto; text-align: left; }
@@ -174,6 +176,7 @@
 
         <div class="action-buttons">
             <button id="btn-toggle-tracking" class="btn-main btn-start">▶ Démarrer la randonnée</button>
+            <button id="btn-pause-tracking" class="btn-main btn-pause">⏸ Mettre en pause</button>
             <button id="btn-export-gpx" class="btn-main" style="background: #0284c7; color: white; display: none;">📁 Exporter ma trace GPX</button>
         </div>
     </div>
@@ -217,12 +220,15 @@
         let marker = null;
         let accuracyCircle = null;
         let isTracking = false;
+        let isPaused = false;
         let routeCoordinates = [];
         let polyline = null;
         let importedRoutePolyline = null;
         let randoPhotos = [];
 
         let startTime = null;
+        let pausedDuration = 0;
+        let pauseStart = null;
         let timerInterval = null;
         let totalDistance = 0;
         let altitudes = [];
@@ -232,6 +238,22 @@
         let nomParcoursActuel = null;
         let photosParcoursActuel = [];
         let dossierActuelFiltre = "Tous";
+
+        async function requestWakeLock() {
+            if ('wakeLock' in navigator) {
+                try {
+                    wakeLock = await navigator.wakeLock.request('screen');
+                } catch (err) {
+                    console.warn("Wake Lock refusé :", err);
+                }
+            }
+        }
+
+        document.addEventListener('visibilitychange', async () => {
+            if (wakeLock !== null && document.visibilityState === 'visible' && isTracking) {
+                await requestWakeLock();
+            }
+        });
 
         function chargerParcoursLocaux() {
             const container = document.getElementById('parcours-container');
@@ -526,16 +548,6 @@
         let defaultLon = 2.3522;
         let defaultZoom = 18;
 
-        async function requestWakeLock() {
-            if ('wakeLock' in navigator) {
-                try {
-                    wakeLock = await navigator.wakeLock.request('screen');
-                } catch (err) {
-                    console.warn(`${err.name}, ${err.message}`);
-                }
-            }
-        }
-
         fetch('config.json')
             .then(response => response.json())
             .then(config => {
@@ -569,7 +581,8 @@
                 if (marker) map.setView(marker.getLatLng(), 18);
             });
 
-            map.locate({ watch: true, enableHighAccuracy: true, maximumAge: 0 });
+            // GPS haute précision en continu (même écran verrouillé si le navigateur l'autorise)
+            map.locate({ watch: true, enableHighAccuracy: true, maximumAge: 0, timeout: 10000 });
 
             map.on('locationfound', (e) => {
                 const latlng = e.latlng;
@@ -577,7 +590,7 @@
                 if (firstLocate) {
                     map.setView(latlng, 18);
                     firstLocate = false;
-                } else if (isTracking) {
+                } else if (isTracking && !isPaused) {
                     map.panTo(latlng);
                 }
 
@@ -598,7 +611,7 @@
                     accuracyCircle = L.circle(latlng, { radius: e.accuracy ? e.accuracy / 2 : 10, color: '#3b82f6', fillOpacity: 0.15 }).addTo(map);
                 }
 
-                if (isTracking) {
+                if (isTracking && !isPaused) {
                     if (routeCoordinates.length > 0) {
                         const lastPoint = routeCoordinates[routeCoordinates.length - 1];
                         const dist = latlng.distanceTo(lastPoint);
@@ -607,7 +620,7 @@
                             totalDistance += dist;
                             document.getElementById('stat-distance').textContent = (totalDistance / 1000).toFixed(2) + ' km';
                             
-                            const elapsedSec = (Date.now() - startTime) / 1000;
+                            const elapsedSec = (Date.now() - startTime - pausedDuration) / 1000;
                             if (elapsedSec > 0) {
                                 const speedKmh = ((totalDistance / 1000) / (elapsedSec / 3600)).toFixed(1);
                                 document.getElementById('stat-speed').textContent = speedKmh + ' km/h';
@@ -619,6 +632,10 @@
                         routeCoordinates.push(latlng);
                     }
                 }
+            });
+
+            map.on('locationerror', (e) => {
+                console.warn("GPS en attente : " + e.message);
             });
         }
 
@@ -693,6 +710,7 @@
         }
 
         const btnTracking = document.getElementById('btn-toggle-tracking');
+        const btnPause = document.getElementById('btn-pause-tracking');
         const btnExport = document.getElementById('btn-export-gpx');
 
         btnTracking.addEventListener('click', async () => {
@@ -700,12 +718,17 @@
             if (isTracking) {
                 btnTracking.textContent = '⏹ Arrêter la randonnée';
                 btnTracking.classList.add('active');
+                btnPause.style.display = 'flex';
                 btnExport.style.display = 'none';
                 routeCoordinates = [];
                 totalDistance = 0;
                 altitudes = [];
                 randoPhotos = [];
                 startTime = Date.now();
+                pausedDuration = 0;
+                isPaused = false;
+                btnPause.textContent = '⏸ Mettre en pause';
+                btnPause.classList.remove('paused');
                 
                 if (polyline) polyline.setLatLngs([]);
                 if (importedRoutePolyline) {
@@ -716,16 +739,19 @@
                 await requestWakeLock();
 
                 timerInterval = setInterval(() => {
-                    const elapsed = Math.floor((Date.now() - startTime) / 1000);
-                    const hours = String(Math.floor(elapsed / 3600)).padStart(2, '0');
-                    const minutes = String(Math.floor((elapsed % 3600) / 60)).padStart(2, '0');
-                    const secFormatted = String(elapsed % 60).padStart(2, '0');
-                    document.getElementById('stat-time').textContent = `${hours}:${minutes}:${secFormatted}`;
+                    if (!isPaused) {
+                        const elapsed = Math.floor((Date.now() - startTime - pausedDuration) / 1000);
+                        const hours = String(Math.floor(elapsed / 3600)).padStart(2, '0');
+                        const minutes = String(Math.floor((elapsed % 3600) / 60)).padStart(2, '0');
+                        const secFormatted = String(elapsed % 60).padStart(2, '0');
+                        document.getElementById('stat-time').textContent = `${hours}:${minutes}:${secFormatted}`;
+                    }
                 }, 1000);
 
             } else {
                 btnTracking.textContent = '▶ Démarrer la randonnée';
                 btnTracking.classList.remove('active');
+                btnPause.style.display = 'none';
                 clearInterval(timerInterval);
                 
                 if (wakeLock !== null) {
@@ -740,6 +766,20 @@
 
                 routeCoordinates = [];
                 if (polyline) polyline.setLatLngs([]);
+            }
+        });
+
+        btnPause.addEventListener('click', () => {
+            if (!isTracking) return;
+            isPaused = !isPaused;
+            if (isPaused) {
+                pauseStart = Date.now();
+                btnPause.textContent = '▶ Reprendre';
+                btnPause.classList.add('paused');
+            } else {
+                pausedDuration += (Date.now() - pauseStart);
+                btnPause.textContent = '⏸ Mettre en pause';
+                btnPause.classList.remove('paused');
             }
         });
     </script>

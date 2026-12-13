@@ -44,6 +44,7 @@
 
         .section-header { display: flex; justify-content: space-between; align-items: center; margin: 15px 0 10px; }
         .section-title { font-size: 1.1rem; font-weight: 700; color: #0f172a; }
+        .section-action { font-size: 1.2rem; color: #64748b; cursor: pointer; }
         
         .folder-filter-container { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 10px; scrollbar-width: none; }
         .folder-filter-container::-webkit-scrollbar { display: none; }
@@ -130,7 +131,6 @@
             </div>
         </div>
 
-        <!-- Filtres par dossiers -->
         <div class="folder-filter-container" id="folder-filter-container">
             <div class="folder-chip active" data-folder="Tous">📁 Tous</div>
         </div>
@@ -181,7 +181,6 @@
         </div>
     </div>
 
-    <!-- Modale de détail d'un parcours -->
     <div id="parcours-modal">
         <div class="modal-content">
             <div class="modal-header-actions">
@@ -212,9 +211,151 @@
         <button onclick="document.getElementById('photo-modal').style.display='none'">Fermer</button>
     </div>
 
-    <!-- Leaflet JS -->
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+        import { getFirestore, collection, addDoc, getDocs, deleteDoc, doc, updateDoc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyAwi6NLtYKm6zna-9nICQkw5-9nICQkw5",
+            authDomain: "rando-offline.firebaseapp.com",
+            projectId: "rando-offline",
+            storageBucket: "rando-offline.appspot.com",
+            messagingSenderId: "607427823734",
+            appId: "1:607427823734:web:d44d744680a"
+        };
+
+        let db = null;
+        try {
+            const app = initializeApp(firebaseConfig);
+            db = getFirestore(app);
+        } catch (e) {
+            console.warn("Firebase indisponible, mode local actif.");
+        }
+
+        window.chargerTousLesParcours = async function() {
+            let localData = [];
+            try {
+                localData = JSON.parse(localStorage.getItem('mes_randos_locales') || '[]');
+            } catch (err) {
+                console.error(err);
+            }
+
+            let cloudData = [];
+            if (db && navigator.onLine) {
+                try {
+                    const snapshot = await getDocs(collection(db, "parcours"));
+                    snapshot.forEach((docSnap) => {
+                        cloudData.push({ id: docSnap.id, ...docSnap.data() });
+                    });
+                } catch (e) {
+                    console.warn("Lecture Firestore impossible :", e);
+                }
+            }
+
+            const fusion = [...localData];
+            cloudData.forEach((c) => {
+                const idx = fusion.findIndex((l) => l.nom === c.nom);
+                if (idx >= 0) {
+                    fusion[idx] = { ...fusion[idx], ...c, id: c.id };
+                } else {
+                    fusion.push(c);
+                }
+            });
+
+            localStorage.setItem('mes_randos_locales', JSON.stringify(fusion));
+            window.rendreListeParcours(fusion);
+        };
+
+        window.sauvegarderParcoursComplet = async function(nomDefaut, distance, pointsArray, photosArray) {
+            const nomRando = prompt("Nom de la randonnée :", nomDefaut);
+            if (!nomRando) return;
+
+            const dossierRando = prompt("Dans quel dossier enregistrer ce parcours ?", "Général") || "Général";
+            const pointsClean = (pointsArray || []).map((p) => ({ lat: p.lat, lng: p.lng }));
+
+            const nouveauParcours = {
+                nom: nomRando,
+                dossier: dossierRando,
+                distance: distance,
+                points: pointsClean,
+                photos: photosArray || [],
+                date: new Date().toISOString()
+            };
+
+            let localData = JSON.parse(localStorage.getItem('mes_randos_locales') || '[]');
+            localData = localData.filter((p) => p.nom !== nomRando);
+            localData.push(nouveauParcours);
+            localStorage.setItem('mes_randos_locales', JSON.stringify(localData));
+
+            if (db && navigator.onLine) {
+                try {
+                    await addDoc(collection(db, "parcours"), nouveauParcours);
+                    alert("Randonnée enregistrée en local et sur Firebase !");
+                } catch (e) {
+                    console.warn("Sauvegarde Firestore échouée (vérifier règles ou taille photos) :", e);
+                    alert("Enregistrée sur le téléphone (synchronisation Firebase non aboutie).");
+                }
+            } else {
+                alert("Enregistrée sur le téléphone (mode hors-ligne).");
+            }
+
+            await window.chargerTousLesParcours();
+        };
+
+        window.supprimerParcoursComplet = async function(nom) {
+            if (!confirm(`Voulez-vous supprimer définitivement le parcours "${nom}" ?`)) return;
+
+            let localData = JSON.parse(localStorage.getItem('mes_randos_locales') || '[]');
+            const cible = localData.find((p) => p.nom === nom);
+            localData = localData.filter((p) => p.nom !== nom);
+            localStorage.setItem('mes_randos_locales', JSON.stringify(localData));
+
+            if (db && navigator.onLine) {
+                try {
+                    if (cible && cible.id) {
+                        await deleteDoc(doc(db, "parcours", cible.id));
+                    } else {
+                        const snapshot = await getDocs(collection(db, "parcours"));
+                        for (const docSnap of snapshot.docs) {
+                            if (docSnap.data().nom === nom) {
+                                await deleteDoc(doc(db, "parcours", docSnap.id));
+                            }
+                        }
+                    }
+                } catch (e) {
+                    console.warn("Suppression Firestore impossible :", e);
+                }
+            }
+
+            window.effacerTraceImportee();
+            await window.chargerTousLesParcours();
+        };
+
+        window.mettreAJourPhotosParcours = async function(nomParcours, nouvellesPhotos) {
+            let localData = JSON.parse(localStorage.getItem('mes_randos_locales') || '[]');
+            const randoCible = localData.find((p) => p.nom === nomParcours);
+            if (!randoCible) return;
+
+            randoCible.photos = nouvellesPhotos;
+            localStorage.setItem('mes_randos_locales', JSON.stringify(localData));
+            window.rendreListeParcours(localData);
+
+            if (db && navigator.onLine && randoCible.id) {
+                try {
+                    await updateDoc(doc(db, "parcours", randoCible.id), { photos: nouvellesPhotos });
+                } catch (e) {
+                    console.warn("Mise à jour photos Firestore impossible :", e);
+                }
+            }
+        };
+
+        window.addEventListener('DOMContentLoaded', () => {
+            window.chargerTousLesParcours();
+        });
+    </script>
+
     <script>
         let map = null;
         let marker = null;
@@ -239,58 +380,41 @@
         let photosParcoursActuel = [];
         let dossierActuelFiltre = "Tous";
 
-        async function requestWakeLock() {
-            if ('wakeLock' in navigator) {
-                try {
-                    wakeLock = await navigator.wakeLock.request('screen');
-                } catch (err) {
-                    console.warn("Wake Lock refusé :", err);
-                }
+        window.effacerTraceImportee = function() {
+            if (importedRoutePolyline && map) {
+                map.removeLayer(importedRoutePolyline);
+                importedRoutePolyline = null;
             }
-        }
+        };
 
-        document.addEventListener('visibilitychange', async () => {
-            if (wakeLock !== null && document.visibilityState === 'visible' && isTracking) {
-                await requestWakeLock();
-            }
-        });
-
-        function chargerParcoursLocaux() {
+        window.rendreListeParcours = function(tousLesParcours) {
             const container = document.getElementById('parcours-container');
             const folderFilterContainer = document.getElementById('folder-filter-container');
             container.innerHTML = "";
-            
-            let tousLesParcours = [];
-            let dossiersSet = new Set();
 
-            try {
-                const localData = JSON.parse(localStorage.getItem('mes_randos_locales') || '[]');
-                tousLesParcours.push(...localData);
-            } catch(err) { console.error(err); }
-
-            tousLesParcours.forEach(p => {
+            const dossiersSet = new Set();
+            tousLesParcours.forEach((p) => {
                 if (p.dossier) dossiersSet.add(p.dossier);
             });
 
             folderFilterContainer.innerHTML = `<div class="folder-chip ${dossierActuelFiltre === 'Tous' ? 'active' : ''}" data-folder="Tous">📁 Tous</div>`;
-            dossiersSet.forEach(dossier => {
+            dossiersSet.forEach((dossier) => {
                 const chip = document.createElement('div');
                 chip.className = `folder-chip ${dossierActuelFiltre === dossier ? 'active' : ''}`;
-                chip.dataset.folder = dossier;
                 chip.textContent = `📂 ${dossier}`;
                 chip.addEventListener('click', () => {
                     dossierActuelFiltre = dossier;
-                    chargerParcoursLocaux();
+                    window.rendreListeParcours(tousLesParcours);
                 });
                 folderFilterContainer.appendChild(chip);
             });
 
             folderFilterContainer.querySelector('[data-folder="Tous"]').addEventListener('click', () => {
                 dossierActuelFiltre = "Tous";
-                chargerParcoursLocaux();
+                window.rendreListeParcours(tousLesParcours);
             });
 
-            const parcoursAffiches = tousLesParcours.filter(p => {
+            const parcoursAffiches = tousLesParcours.filter((p) => {
                 if (dossierActuelFiltre === "Tous") return true;
                 return p.dossier === dossierActuelFiltre;
             });
@@ -301,7 +425,7 @@
 
                 const imgContainer = document.createElement('div');
                 imgContainer.className = 'parcours-img-container';
-                
+
                 if (data.photos && Array.isArray(data.photos) && data.photos.length > 0) {
                     const img = document.createElement('img');
                     img.src = data.photos[0];
@@ -326,10 +450,12 @@
                 badge.textContent = `📍 ${data.distance || '0 km'}`;
                 imgContainer.appendChild(badge);
 
-                imgContainer.addEventListener('click', () => {
+                const ouvrirEtTracer = () => {
                     ouvrirFicheParcours(data.nom, data.distance || '0 km', 'Enregistrée', data.photos || []);
                     chargerTraceCarte(data.points || []);
-                });
+                };
+
+                imgContainer.addEventListener('click', ouvrirEtTracer);
 
                 const info = document.createElement('div');
                 info.className = 'parcours-info';
@@ -337,20 +463,16 @@
                 const titleEl = document.createElement('div');
                 titleEl.className = 'parcours-name';
                 titleEl.textContent = data.nom;
-                titleEl.addEventListener('click', () => {
-                    ouvrirFicheParcours(data.nom, data.distance || '0 km', 'Enregistrée', data.photos || []);
-                    chargerTraceCarte(data.points || []);
-                });
+                titleEl.addEventListener('click', ouvrirEtTracer);
 
                 const delBtn = document.createElement('button');
                 delBtn.className = 'delete-btn';
                 delBtn.textContent = '🗑️';
                 delBtn.title = "Supprimer";
-                
                 delBtn.addEventListener('click', (e) => {
                     e.stopImmediatePropagation();
                     e.stopPropagation();
-                    supprimerParcoursParNom(data.nom);
+                    window.supprimerParcoursComplet(data.nom);
                 });
 
                 info.appendChild(titleEl);
@@ -360,92 +482,30 @@
                 card.appendChild(info);
                 container.appendChild(card);
             });
-        }
-
-        window.supprimerParcoursParNom = function(nom) {
-            if (confirm(`Voulez-vous supprimer définitivement le parcours "${nom}" ?`)) {
-                try {
-                    let localData = JSON.parse(localStorage.getItem('mes_randos_locales') || '[]');
-                    localData = localData.filter(p => p.nom !== nom);
-                    localStorage.setItem('mes_randos_locales', JSON.stringify(localData));
-                    
-                    if (importedRoutePolyline) {
-                        map.removeLayer(importedRoutePolyline);
-                        importedRoutePolyline = null;
-                    }
-
-                    chargerParcoursLocaux();
-                } catch(e) { console.error(e); }
-            }
-        }
-
-        window.nettoyerDoublonsLocaux = function() {
-            try {
-                let localData = JSON.parse(localStorage.getItem('mes_randos_locales') || '[]');
-                let uniques = [];
-                let nomsVus = new Set();
-                localData.reverse().forEach(p => {
-                    if (!nomsVus.has(p.nom)) {
-                        nomsVus.add(p.nom);
-                        uniques.push(p);
-                    }
-                });
-                localStorage.setItem('mes_randos_locales', JSON.stringify(uniques.reverse()));
-                chargerParcoursLocaux();
-                alert("Doublons nettoyés !");
-            } catch(e) { console.error(e); }
-        }
-
-        window.sauvegarderParcoursLocal = function(nomDefaut, distance, pointsArray, photosArray) {
-            let nomRando = prompt("Nom de la randonnée :", nomDefaut);
-            if (!nomRando) return;
-
-            let dossierRando = prompt("Dans quel dossier souhaitez-vous enregistrer ce parcours ? (ex: Paris, Montagne, Forêt)", "Général");
-            if (!dossierRando) dossierRando = "Général";
-
-            const nouveauParcours = {
-                nom: nomRando,
-                dossier: dossierRando,
-                distance: distance,
-                points: pointsArray,
-                photos: photosArray || [],
-                date: new Date().toISOString()
-            };
-
-            try {
-                let localData = JSON.parse(localStorage.getItem('mes_randos_locales') || '[]');
-                localData = localData.filter(p => p.nom !== nomRando);
-                localData.push(nouveauParcours);
-                localStorage.setItem('mes_randos_locales', JSON.stringify(localData));
-                alert("Randonnée enregistrée avec succès dans le dossier : " + dossierRando);
-                chargerParcoursLocaux();
-            } catch (err) {
-                console.error("Erreur stockage local :", err);
-            }
         };
 
-        window.mettreAJourPhotosParcoursParNom = function(nomParcours, nouvellesPhotos) {
-            try {
-                let localData = JSON.parse(localStorage.getItem('mes_randos_locales') || '[]');
-                let randoCible = localData.find(p => p.nom === nomParcours);
-                if (randoCible) {
-                    randoCible.photos = nouvellesPhotos;
-                    localStorage.setItem('mes_randos_locales', JSON.stringify(localData));
-                    chargerParcoursLocaux();
+        window.nettoyerDoublonsLocaux = function() {
+            const localData = JSON.parse(localStorage.getItem('mes_randos_locales') || '[]');
+            const uniques = [];
+            const nomsVus = new Set();
+            localData.reverse().forEach((p) => {
+                if (!nomsVus.has(p.nom)) {
+                    nomsVus.add(p.nom);
+                    uniques.push(p);
                 }
-            } catch(e) {
-                console.error("Erreur mise à jour photo :", e);
-            }
+            });
+            const nettoye = uniques.reverse();
+            localStorage.setItem('mes_randos_locales', JSON.stringify(nettoye));
+            window.rendreListeParcours(nettoye);
+            alert("Doublons locaux nettoyés !");
         };
 
         function ouvrirFicheParcours(nom, longueur, duree, photos) {
             nomParcoursActuel = nom;
             photosParcoursActuel = photos || [];
-
             document.getElementById('modal-title').textContent = nomParcoursActuel;
             document.getElementById('modal-len').textContent = longueur;
             document.getElementById('modal-dur').textContent = duree;
-            
             rafraichirModalPhotos();
             document.getElementById('parcours-modal').style.display = 'flex';
         }
@@ -470,13 +530,12 @@
                 const delPhoto = document.createElement('button');
                 delPhoto.innerHTML = '×';
                 delPhoto.style.cssText = 'position:absolute; top:-5px; right:-5px; background:red; color:white; border:none; border-radius:50%; width:20px; height:20px; font-weight:bold; cursor:pointer; font-size:12px; display:flex; align-items:center; justify-content:center;';
-                delPhoto.title = "Supprimer cette photo";
                 delPhoto.onclick = (e) => {
                     e.stopPropagation();
                     photosParcoursActuel.splice(idx, 1);
                     rafraichirModalPhotos();
                     if (nomParcoursActuel) {
-                        mettreAJourPhotosParcoursParNom(nomParcoursActuel, photosParcoursActuel);
+                        window.mettreAJourPhotosParcours(nomParcoursActuel, photosParcoursActuel);
                     }
                 };
 
@@ -489,7 +548,6 @@
                 const btnAdd = document.createElement('button');
                 btnAdd.className = 'btn-add-photo';
                 btnAdd.innerHTML = '🖼️+';
-                btnAdd.title = "Ajouter ou remplacer une photo";
                 btnAdd.onclick = () => document.getElementById('modalGalleryInput').click();
                 photoContainer.appendChild(btnAdd);
             }
@@ -499,12 +557,10 @@
             if (!input.files || !input.files[0]) return;
             const reader = new FileReader();
             reader.onload = (e) => {
-                const base64 = e.target.result;
-                photosParcoursActuel.push(base64);
+                photosParcoursActuel.push(e.target.result);
                 rafraichirModalPhotos();
-
                 if (nomParcoursActuel) {
-                    mettreAJourPhotosParcoursParNom(nomParcoursActuel, photosParcoursActuel);
+                    window.mettreAJourPhotosParcours(nomParcoursActuel, photosParcoursActuel);
                 }
             };
             reader.readAsDataURL(input.files[0]);
@@ -515,55 +571,24 @@
             document.getElementById('parcours-modal').style.display = 'none';
         }
 
-        document.addEventListener('DOMContentLoaded', () => {
-            chargerParcoursLocaux();
-            
-            document.getElementById('btn-nettoyer').addEventListener('click', nettoyerDoublonsLocaux);
-            document.getElementById('btn-add-gpx').addEventListener('click', () => document.getElementById('gpxFileInput').click());
-            document.getElementById('btn-camera-el').addEventListener('click', () => document.getElementById('cameraCaptureInput').click());
-            document.getElementById('btn-gallery-el').addEventListener('click', () => document.getElementById('galleryInput').click());
-            
-            document.getElementById('cameraCaptureInput').addEventListener('change', (e) => traiterPhoto(e.target));
-            document.getElementById('galleryInput').addEventListener('change', (e) => traiterPhoto(e.target));
-            document.getElementById('modalGalleryInput').addEventListener('change', (e) => ajouterPhotoParcoursExistant(e.target));
-            document.getElementById('gpxFileInput').addEventListener('change', (e) => importerFichierGPX(e.target));
-            
-            document.getElementById('modal-close-x').addEventListener('click', fermerFicheParcours);
-            document.getElementById('modal-close-btn').addEventListener('click', fermerFicheParcours);
-        });
-
-        const bottomSheet = document.getElementById('bottom-sheet');
-        const btnToggleSheet = document.getElementById('btn-toggle-sheet');
-        const sheetHandleBar = document.getElementById('sheet-handle-bar');
-
-        function togglePanel() {
-            bottomSheet.classList.toggle('minimized');
-            setTimeout(() => { if(map) map.invalidateSize(); }, 300);
+        async function requestWakeLock() {
+            if ('wakeLock' in navigator) {
+                try {
+                    wakeLock = await navigator.wakeLock.request('screen');
+                } catch (err) {
+                    console.warn("Wake Lock non actif :", err);
+                }
+            }
         }
 
-        btnToggleSheet.addEventListener('click', togglePanel);
-        sheetHandleBar.addEventListener('click', togglePanel);
-
-        let defaultLat = 48.8566;
-        let defaultLon = 2.3522;
-        let defaultZoom = 18;
-
-        fetch('config.json')
-            .then(response => response.json())
-            .then(config => {
-                if (config.default_view) {
-                    defaultLat = config.default_view.latitude;
-                    defaultLon = config.default_view.longitude;
-                }
-                initApp(defaultLat, defaultLon, defaultZoom);
-            })
-            .catch(() => {
-                initApp(defaultLat, defaultLon, defaultZoom);
-            });
+        document.addEventListener('visibilitychange', async () => {
+            if (wakeLock !== null && document.visibilityState === 'visible' && isTracking) {
+                await requestWakeLock();
+            }
+        });
 
         function initApp(lat, lon, zoom) {
             if (map) return;
-
             map = L.map('map', { zoomControl: false }).setView([lat, lon], zoom);
 
             const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' });
@@ -581,12 +606,10 @@
                 if (marker) map.setView(marker.getLatLng(), 18);
             });
 
-            // GPS haute précision en continu (même écran verrouillé si le navigateur l'autorise)
             map.locate({ watch: true, enableHighAccuracy: true, maximumAge: 0, timeout: 10000 });
 
             map.on('locationfound', (e) => {
                 const latlng = e.latlng;
-                
                 if (firstLocate) {
                     map.setView(latlng, 18);
                     firstLocate = false;
@@ -615,11 +638,9 @@
                     if (routeCoordinates.length > 0) {
                         const lastPoint = routeCoordinates[routeCoordinates.length - 1];
                         const dist = latlng.distanceTo(lastPoint);
-                        
-                        if (dist > 2) { 
+                        if (dist > 2) {
                             totalDistance += dist;
                             document.getElementById('stat-distance').textContent = (totalDistance / 1000).toFixed(2) + ' km';
-                            
                             const elapsedSec = (Date.now() - startTime - pausedDuration) / 1000;
                             if (elapsedSec > 0) {
                                 const speedKmh = ((totalDistance / 1000) / (elapsedSec / 3600)).toFixed(1);
@@ -633,39 +654,35 @@
                     }
                 }
             });
-
-            map.on('locationerror', (e) => {
-                console.warn("GPS en attente : " + e.message);
-            });
         }
+
+        initApp(48.8566, 2.3522, 18);
 
         function importerFichierGPX(input) {
             if (!input.files || !input.files[0]) return;
             const file = input.files[0];
             const reader = new FileReader();
 
-            reader.onload = function(e) {
-                const gpxText = e.target.result;
+            reader.onload = async function(e) {
                 const parser = new DOMParser();
-                const xmlDoc = parser.parseFromString(gpxText, "text/xml");
-
+                const xmlDoc = parser.parseFromString(e.target.result, "text/xml");
                 const points = [];
-                xmlDoc.querySelectorAll("trkpt, rtept").forEach(pt => {
+                xmlDoc.querySelectorAll("trkpt, rtept").forEach((pt) => {
                     const lat = parseFloat(pt.getAttribute("lat"));
                     const lon = parseFloat(pt.getAttribute("lon"));
                     if (!isNaN(lat) && !isNaN(lon)) points.push({ lat, lng: lon });
                 });
 
                 if (points.length > 0) {
-                    if (importedRoutePolyline) map.removeLayer(importedRoutePolyline);
-                    importedRoutePolyline = L.polyline(points.map(p => [p.lat, p.lng]), { color: '#9333ea', weight: 5, opacity: 0.9 }).addTo(map);
+                    window.effacerTraceImportee();
+                    importedRoutePolyline = L.polyline(points.map((p) => [p.lat, p.lng]), { color: '#9333ea', weight: 5, opacity: 0.9 }).addTo(map);
                     map.fitBounds(importedRoutePolyline.getBounds(), { padding: [50, 50] });
 
                     let distCalc = 0;
                     for (let i = 1; i < points.length; i++) {
-                        distCalc += L.latLng(points[i-1]).distanceTo(points[i]);
+                        distCalc += L.latLng(points[i - 1]).distanceTo(points[i]);
                     }
-                    sauvegarderParcoursLocal(file.name.replace(/\.[^/.]+$/, ""), (distCalc / 1000).toFixed(2) + ' km', points, randoPhotos);
+                    await window.sauvegarderParcoursComplet(file.name.replace(/\.[^/.]+$/, ""), (distCalc / 1000).toFixed(2) + ' km', points, randoPhotos);
                 }
             };
             reader.readAsText(file);
@@ -674,13 +691,11 @@
 
         function chargerTraceCarte(points) {
             if (!points || points.length === 0) return;
-            if (importedRoutePolyline) {
-                map.removeLayer(importedRoutePolyline);
-                importedRoutePolyline = null;
-            }
-            importedRoutePolyline = L.polyline(points.map(p => [p.lat, p.lng]), { color: '#9333ea', weight: 5, opacity: 0.9 }).addTo(map);
+            window.effacerTraceImportee();
+            importedRoutePolyline = L.polyline(points.map((p) => [p.lat, p.lng]), { color: '#9333ea', weight: 5, opacity: 0.9 }).addTo(map);
             map.fitBounds(importedRoutePolyline.getBounds(), { padding: [50, 50] });
-            togglePanel();
+            document.getElementById('bottom-sheet').classList.add('minimized');
+            setTimeout(() => { if (map) map.invalidateSize(); }, 300);
         }
 
         function traiterPhoto(input) {
@@ -693,7 +708,6 @@
             reader.onload = (e) => {
                 const base64 = e.target.result;
                 randoPhotos.push(base64);
-                
                 const panel = document.getElementById('photo-panel');
                 const imgThumb = document.createElement('img');
                 imgThumb.src = base64;
@@ -709,9 +723,45 @@
             input.value = "";
         }
 
+        function updateNetworkStatus() {
+            const statusEl = document.getElementById('network-status');
+            if (navigator.onLine) {
+                statusEl.textContent = 'En ligne';
+                statusEl.className = 'status-online';
+            } else {
+                statusEl.textContent = 'Hors-ligne';
+                statusEl.className = 'status-offline';
+            }
+        }
+        window.addEventListener('online', () => {
+            updateNetworkStatus();
+            if (window.chargerTousLesParcours) window.chargerTousLesParcours();
+        });
+        window.addEventListener('offline', updateNetworkStatus);
+        updateNetworkStatus();
+
         const btnTracking = document.getElementById('btn-toggle-tracking');
         const btnPause = document.getElementById('btn-pause-tracking');
         const btnExport = document.getElementById('btn-export-gpx');
+
+        document.getElementById('btn-toggle-sheet').addEventListener('click', () => {
+            document.getElementById('bottom-sheet').classList.toggle('minimized');
+            setTimeout(() => { if (map) map.invalidateSize(); }, 300);
+        });
+        document.getElementById('sheet-handle-bar').addEventListener('click', () => {
+            document.getElementById('bottom-sheet').classList.toggle('minimized');
+            setTimeout(() => { if (map) map.invalidateSize(); }, 300);
+        });
+        document.getElementById('btn-nettoyer').addEventListener('click', nettoyerDoublonsLocaux);
+        document.getElementById('btn-add-gpx').addEventListener('click', () => document.getElementById('gpxFileInput').click());
+        document.getElementById('btn-camera-el').addEventListener('click', () => document.getElementById('cameraCaptureInput').click());
+        document.getElementById('btn-gallery-el').addEventListener('click', () => document.getElementById('galleryInput').click());
+        document.getElementById('cameraCaptureInput').addEventListener('change', (e) => traiterPhoto(e.target));
+        document.getElementById('galleryInput').addEventListener('change', (e) => traiterPhoto(e.target));
+        document.getElementById('modalGalleryInput').addEventListener('change', (e) => ajouterPhotoParcoursExistant(e.target));
+        document.getElementById('gpxFileInput').addEventListener('change', (e) => importerFichierGPX(e.target));
+        document.getElementById('modal-close-x').addEventListener('click', fermerFicheParcours);
+        document.getElementById('modal-close-btn').addEventListener('click', fermerFicheParcours);
 
         btnTracking.addEventListener('click', async () => {
             isTracking = !isTracking;
@@ -729,13 +779,9 @@
                 isPaused = false;
                 btnPause.textContent = '⏸ Mettre en pause';
                 btnPause.classList.remove('paused');
-                
-                if (polyline) polyline.setLatLngs([]);
-                if (importedRoutePolyline) {
-                    map.removeLayer(importedRoutePolyline);
-                    importedRoutePolyline = null;
-                }
 
+                if (polyline) polyline.setLatLngs([]);
+                window.effacerTraceImportee();
                 await requestWakeLock();
 
                 timerInterval = setInterval(() => {
@@ -747,23 +793,19 @@
                         document.getElementById('stat-time').textContent = `${hours}:${minutes}:${secFormatted}`;
                     }
                 }, 1000);
-
             } else {
                 btnTracking.textContent = '▶ Démarrer la randonnée';
                 btnTracking.classList.remove('active');
                 btnPause.style.display = 'none';
                 clearInterval(timerInterval);
-                
                 if (wakeLock !== null) {
                     wakeLock.release();
                     wakeLock = null;
                 }
-                
                 if (routeCoordinates.length > 0) {
                     btnExport.style.display = 'flex';
-                    sauvegarderParcoursLocal(`Rando du ${new Date().toLocaleDateString()}`, (totalDistance / 1000).toFixed(2) + ' km', routeCoordinates, randoPhotos);
+                    await window.sauvegarderParcoursComplet(`Rando du ${new Date().toLocaleDateString()}`, (totalDistance / 1000).toFixed(2) + ' km', routeCoordinates, randoPhotos);
                 }
-
                 routeCoordinates = [];
                 if (polyline) polyline.setLatLngs([]);
             }
@@ -781,6 +823,23 @@
                 btnPause.textContent = '⏸ Mettre en pause';
                 btnPause.classList.remove('paused');
             }
+        });
+
+        btnExport.addEventListener('click', () => {
+            if (routeCoordinates.length === 0) return;
+            let gpxData = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="RandoOffline">\n  <trk>\n    <name>Ma Randonnée</name>\n    <trkseg>\n`;
+            routeCoordinates.forEach((pt) => {
+                gpxData += `      <trkpt lat="${pt.lat}" lon="${pt.lng}"></trkpt>\n`;
+            });
+            gpxData += `    </trkseg>\n  </trk>\n</gpx>`;
+            const blob = new Blob([gpxData], { type: 'application/gpx+xml' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `rando_${new Date().toISOString().slice(0, 10)}.gpx`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
         });
     </script>
 </body>

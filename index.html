@@ -116,11 +116,12 @@
         <button class="float-btn" id="btn-zoom-out">-</button>
         <button class="float-btn" id="btn-locate" style="background: #0f172a; color: white;" title="Ma position">📍</button>
         <button class="float-btn" id="btn-toggle-sheet" style="background: #0284c7; color: white;" title="Réduire/Agrandir">↕</button>
+        <button id="btn-start-side" style="background:#16a34a;color:white;border:none;border-radius:999px;padding:10px 14px;font-weight:700;font-size:0.85rem;cursor:pointer;box-shadow:0 4px 12px rgba(22,163,74,0.35);">▶ Démarrer</button>
     </div>
 
     <div id="map"></div>
 
-    <div id="bottom-sheet">
+    <div id="bottom-sheet" class="minimized">
         <div class="sheet-handle" id="sheet-handle-bar"></div>
 
         <div class="section-header">
@@ -834,6 +835,7 @@
             document.getElementById('bottom-sheet').classList.toggle('minimized');
             setTimeout(() => { if (map) map.invalidateSize(); }, 300);
         });
+        document.getElementById('btn-start-side').addEventListener('click', () => btnTracking.click());
         document.getElementById('btn-nettoyer').addEventListener('click', nettoyerDoublonsLocaux);
         document.getElementById('btn-add-gpx').addEventListener('click', () => document.getElementById('gpxFileInput').click());
         document.getElementById('btn-camera-el').addEventListener('click', () => document.getElementById('cameraCaptureInput').click());
@@ -849,6 +851,7 @@
             isTracking = !isTracking;
             if (isTracking) {
                 btnTracking.textContent = '⏹ Arrêter la randonnée';
+                const btnSideOn = document.getElementById('btn-start-side'); btnSideOn.textContent = '⏹ Arrêter'; btnSideOn.style.background = '#e11d48';
                 btnTracking.classList.add('active');
                 btnPause.style.display = 'flex';
                 document.getElementById('btn-waypoint').style.display = 'flex';
@@ -881,6 +884,7 @@
                 }, 1000);
             } else {
                 btnTracking.textContent = '▶ Démarrer la randonnée';
+                const btnSideOff = document.getElementById('btn-start-side'); btnSideOff.textContent = '▶ Démarrer'; btnSideOff.style.background = '#16a34a';
                 btnTracking.classList.remove('active');
                 btnPause.style.display = 'none';
                 document.getElementById('btn-waypoint').style.display = 'none';

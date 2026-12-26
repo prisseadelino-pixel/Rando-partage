@@ -1,45 +1,18 @@
-const CACHE_NAME = 'rando-offline-v2'; // Change le nom de version ici pour forcer le rafraîchissement
-const urlsToCache = [
-    './',
-    './index.html',
-    './config.json',
-    './manifest.json',
-    'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
-    'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
-    'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap',
-    'https://i49.servimg.com/u/f49/11/31/89/70/17941710.jpg'
-];
-
-// Installation : met en cache les fichiers de base
-self.addEventListener('install', (event) => {
-    self.skipWaiting(); // Force l'activation immédiate du nouveau service worker
-    event.waitUntil(
-        caches.open(CACHE_NAME)
-            .then((cache) => cache.addAll(urlsToCache))
-    );
-});
-
-// Activation : nettoie les anciens caches obsolètes
-self.addEventListener('activate', (event) => {
-    event.waitUntil(
-        caches.keys().then((cacheNames) => {
-            return Promise.all(
-                cacheNames.map((cacheName) => {
-                    if (cacheName !== CACHE_NAME) {
-                        return caches.delete(cacheName); // Supprime l'ancien cache
-                    }
-                })
-            );
-        }).then(() => self.clients.claim())
-    );
-});
-
-// Interception des requêtes : sert le cache si hors-ligne, sinon met à jour
+const CACHE_NAME = 'rando-offline-v3';
+const TILE_CACHE = 'rando-tiles-v1';
+const urlsToCache = ['./','./index.html','./config.json','./manifest.json','https://unpkg.com/leaflet@1.9.4/dist/leaflet.css','https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'];
+self.addEventListener('install', (event) => { self.skipWaiting(); event.waitUntil(caches.open(CACHE_NAME).then(c => c.addAll(urlsToCache).catch(()=>{}))); });
+self.addEventListener('activate', (event) => { event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME && k !== TILE_CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (event) => {
-    event.respondWith(
-        caches.match(event.request)
-            .then((response) => {
-                return response || fetch(event.request);
-            })
-    );
+  const url = new URL(event.request.url);
+  const isTile = url.hostname.includes('tile.openstreetmap.org') || url.hostname.includes('tile.opentopomap.org');
+  if (isTile) {
+    event.respondWith(caches.open(TILE_CACHE).then(async (cache) => {
+      const cached = await cache.match(event.request);
+      const network = fetch(event.request).then((res) => { if (res.ok) cache.put(event.request, res.clone()); return res; }).catch(() => cached);
+      return cached || network;
+    }));
+    return;
+  }
+  event.respondWith(fetch(event.request).then((res) => { const copy = res.clone(); caches.open(CACHE_NAME).then(c => c.put(event.request, copy)); return res; }).catch(() => caches.match(event.request)));
 });

@@ -108,7 +108,7 @@
             <img src="https://i49.servimg.com/u/f49/11/31/89/70/17941710.jpg" alt="Logo" class="app-logo">
             Rando Offline
         </div>
-        <div id="network-status" class="status-online">En ligne</div>
+        <div style="display:flex;gap:8px;align-items:center;"><button id="btn-auth" style="background:#fff;color:#0f172a;border:none;border-radius:999px;padding:6px 12px;font-weight:700;cursor:pointer;">🔐 Se connecter</button><div id="network-status" class="status-online">En ligne</div></div>
     </header>
 
     <div id="floating-controls">
@@ -220,6 +220,7 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
         import { getFirestore, collection, addDoc, getDocs, deleteDoc, doc, updateDoc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyAwi6NLtYKm6zna-9nICQkw5-9nICQkw5",
@@ -231,9 +232,12 @@
         };
 
         let db = null;
+        let auth = null;
+        let currentUser = null;
         try {
             const app = initializeApp(firebaseConfig);
             db = getFirestore(app);
+            auth = getAuth(app);
         } catch (e) {
             console.warn("Firebase indisponible, mode local actif.");
         }
@@ -247,7 +251,7 @@
             }
 
             let cloudData = [];
-            if (db && navigator.onLine) {
+            if (db && currentUser && navigator.onLine) {
                 try {
                     const snapshot = await getDocs(collection(db, "parcours"));
                     snapshot.forEach((docSnap) => {
@@ -294,7 +298,7 @@
             localData.push(nouveauParcours);
             localStorage.setItem('mes_randos_locales', JSON.stringify(localData));
 
-            if (db && navigator.onLine) {
+            if (db && currentUser && navigator.onLine) {
                 try {
                     await addDoc(collection(db, "parcours"), nouveauParcours);
                     alert("Randonnée enregistrée en local et sur Firebase !");
@@ -317,7 +321,7 @@
             localData = localData.filter((p) => p.nom !== nom);
             localStorage.setItem('mes_randos_locales', JSON.stringify(localData));
 
-            if (db && navigator.onLine) {
+            if (db && currentUser && navigator.onLine) {
                 try {
                     if (cible && cible.id) {
                         await deleteDoc(doc(db, "parcours", cible.id));
@@ -347,7 +351,7 @@
             localStorage.setItem('mes_randos_locales', JSON.stringify(localData));
             window.rendreListeParcours(localData);
 
-            if (db && navigator.onLine && randoCible.id) {
+            if (db && currentUser && navigator.onLine && randoCible.id) {
                 try {
                     await updateDoc(doc(db, "parcours", randoCible.id), { photos: nouvellesPhotos });
                 } catch (e) {
@@ -355,6 +359,26 @@
                 }
             }
         };
+
+        window.addEventListener('DOMContentLoaded', () => {
+            const btnAuth = document.getElementById('btn-auth');
+            if (auth && btnAuth) {
+                onAuthStateChanged(auth, (user) => {
+                    currentUser = user;
+                    btnAuth.textContent = user ? '✅ Connecté' : '🔐 Se connecter';
+                    window.chargerTousLesParcours();
+                });
+                btnAuth.addEventListener('click', async () => {
+                    if (currentUser) {
+                        const choix = prompt("Tu es connecté. Ton identifiant unique (à donner à Jennyfer pour verrouiller Firebase) :\n\nÉcris DECONNECTER pour te déconnecter.", currentUser.uid);
+                        if (choix && choix.trim().toUpperCase() === 'DECONNECTER') await signOut(auth);
+                    } else {
+                        try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+                        catch (e) { alert("Connexion Google impossible : " + (e.code || e.message)); }
+                    }
+                });
+            }
+        });
 
         window.addEventListener('DOMContentLoaded', () => {
             window.chargerTousLesParcours();

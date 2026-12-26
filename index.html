@@ -31,7 +31,10 @@
         .status-online { background: #dcfce7; color: #166534; }
         .status-offline { background: #fee2e2; color: #991b1b; }
 
-        #map { height: 100%; width: 100%; position: absolute; top: 0; left: 0; z-index: 1; }
+        #map { height: 160vmax; width: 160vmax; position: absolute; top: 50%; left: 50%; z-index: 1; transform: translate(-50%, -50%) rotate(0deg); transition: transform 0.6s ease; }
+        .user-arrow-wrap { background: transparent; border: none; }
+        .heading-arrow { width: 34px; height: 34px; border-radius: 50%; background: #2563eb; border: 3px solid #ffffff; box-shadow: 0 2px 8px rgba(0,0,0,0.35); color: #ffffff; font-size: 17px; line-height: 28px; text-align: center; transition: transform 0.5s ease; }
+        #btn-heading.active { background: #16a34a; color: #ffffff; }
 
         #floating-controls { position: absolute; top: 75px; right: 6px; align-items: flex-end; z-index: 1000; display: flex; flex-direction: column; gap: 8px; }
         .float-btn { background: white; color: #1e293b; border: none; width: 44px; height: 44px; border-radius: 12px; font-size: 1.2rem; font-weight: bold; cursor: pointer; box-shadow: 0 4px 15px rgba(0,0,0,0.15); display: flex; align-items: center; justify-content: center; }
@@ -115,6 +118,7 @@
         <button class="float-btn" id="btn-zoom-in">+</button>
         <button class="float-btn" id="btn-zoom-out">-</button>
         <button class="float-btn" id="btn-locate" style="background: #0f172a; color: white;" title="Ma position">📍</button>
+        <button class="float-btn" id="btn-heading" title="Sens de marche en haut">🧭</button>
         <button class="float-btn" id="btn-toggle-sheet" style="background: #0284c7; color: white;" title="Réduire/Agrandir">↕</button>
         <button id="btn-start-side" style="background:#16a34a;color:white;border:none;border-radius:999px;padding:7px 11px;font-weight:700;font-size:0.78rem;cursor:pointer;box-shadow:0 4px 12px rgba(22,163,74,0.35);">▶ Démarrer</button>
     </div>
@@ -409,6 +413,9 @@
         let altitudes = [];
         let wakeLock = null;
         let firstLocate = true;
+        let headingUp = localStorage.getItem('rando-heading-up') === '1';
+        let currentHeading = null;
+        let lastHeadingPoint = null;
 
         let nomParcoursActuel = null;
         let photosParcoursActuel = [];
@@ -654,6 +661,28 @@
             }
         }
 
+        function calculerCap(depart, arrivee) {
+            const rad = Math.PI / 180;
+            const dLon = (arrivee.lng - depart.lng) * rad;
+            const lat1 = depart.lat * rad;
+            const lat2 = arrivee.lat * rad;
+            const y = Math.sin(dLon) * Math.cos(lat2);
+            const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+            return (Math.atan2(y, x) / rad + 360) % 360;
+        }
+
+        function appliquerOrientationCarte() {
+            const rotation = headingUp && currentHeading !== null ? -currentHeading : 0;
+            document.getElementById('map').style.transform = `translate(-50%, -50%) rotate(${rotation}deg)`;
+            const fleche = marker && marker.getElement() ? marker.getElement().querySelector('.heading-arrow') : null;
+            if (fleche) fleche.style.transform = `rotate(${currentHeading || 0}deg)`;
+            const bouton = document.getElementById('btn-heading');
+            if (bouton) bouton.classList.toggle('active', headingUp);
+            if (map) {
+                if (headingUp) map.dragging.disable(); else map.dragging.enable();
+            }
+        }
+
         function initApp(lat, lon, zoom) {
             if (map) return;
             map = L.map('map', { zoomControl: false }).setView([lat, lon], zoom);
@@ -666,6 +695,13 @@
 
             document.getElementById('btn-zoom-in').addEventListener('click', () => map.zoomIn());
             document.getElementById('btn-zoom-out').addEventListener('click', () => map.zoomOut());
+            document.getElementById('btn-heading').addEventListener('click', () => {
+                headingUp = !headingUp;
+                localStorage.setItem('rando-heading-up', headingUp ? '1' : '0');
+                appliquerOrientationCarte();
+                if (headingUp && marker) map.panTo(marker.getLatLng());
+            });
+            appliquerOrientationCarte();
 
             polyline = L.polyline([], { color: '#2563eb', weight: 5, opacity: 0.8 }).addTo(map);
 
@@ -677,6 +713,18 @@
 
             map.on('locationfound', (e) => {
                 const latlng = e.latlng;
+                if (!lastHeadingPoint) {
+                    lastHeadingPoint = latlng;
+                } else if (latlng.distanceTo(lastHeadingPoint) >= 4 && (!e.accuracy || e.accuracy <= 50)) {
+                    const nouveauCap = calculerCap(lastHeadingPoint, latlng);
+                    if (currentHeading === null) {
+                        currentHeading = nouveauCap;
+                    } else {
+                        let ecart = ((nouveauCap - currentHeading + 540) % 360) - 180;
+                        currentHeading = (currentHeading + ecart * 0.4 + 360) % 360;
+                    }
+                    lastHeadingPoint = latlng;
+                }
                 if (firstLocate) {
                     map.setView(latlng, 18);
                     firstLocate = false;
@@ -697,9 +745,10 @@
                     accuracyCircle.setLatLng(latlng);
                     accuracyCircle.setRadius(e.accuracy ? e.accuracy / 2 : 10);
                 } else {
-                    marker = L.marker(latlng).addTo(map);
+                    marker = L.marker(latlng, { icon: L.divIcon({ className: 'user-arrow-wrap', html: '<div class="heading-arrow">▲</div>', iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(map);
                     accuracyCircle = L.circle(latlng, { radius: e.accuracy ? e.accuracy / 2 : 10, color: '#3b82f6', fillOpacity: 0.15 }).addTo(map);
                 }
+                appliquerOrientationCarte();
 
                 if (isTracking && !isPaused && (!e.accuracy || e.accuracy <= 50)) {
                     if (routeCoordinates.length > 0) {

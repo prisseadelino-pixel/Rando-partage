@@ -177,6 +177,8 @@
         <div class="action-buttons">
             <button id="btn-toggle-tracking" class="btn-main btn-start">▶ Démarrer la randonnée</button>
             <button id="btn-pause-tracking" class="btn-main btn-pause">⏸ Mettre en pause</button>
+            <button id="btn-waypoint" class="btn-main" style="background:#16a34a;color:white;display:none;">📍 Ajouter un point d'étape ici</button>
+            <div id="waypoints-list" style="text-align:left;font-size:0.9rem;color:#334155;"></div>
             <button id="btn-export-gpx" class="btn-main" style="background: #0284c7; color: white; display: none;">📁 Exporter ma trace GPX</button>
         </div>
     </div>
@@ -193,6 +195,7 @@
                 <div class="modal-stat-item"><span>Dénivelé</span><b id="modal-ele">0 m</b></div>
             </div>
             <p class="modal-desc" id="modal-desc">Parcours de randonnée.</p>
+            <div id="modal-etapes" style="text-align:left;font-size:0.9rem;color:#334155;margin-bottom:15px;"></div>
             
             <div style="font-size: 0.85rem; font-weight: 600; color: #64748b; margin-bottom: 8px; text-align: left;">Photos de ce parcours (Max 5) :</div>
             <div id="modal-photos-container" style="display: flex; gap: 8px; overflow-x: auto; margin-bottom: 15px; align-items: center;"></div>
@@ -204,6 +207,7 @@
     <input type="file" id="cameraCaptureInput" accept="image/*" capture="environment" style="display:none">
     <input type="file" id="galleryInput" accept="image/*" style="display:none">
     <input type="file" id="modalGalleryInput" accept="image/*" style="display:none">
+    <input type="file" id="waypointPhotoInput" accept="image/*" capture="environment" style="display:none">
     <input type="file" id="gpxFileInput" accept=".gpx,application/gpx+xml" style="display:none">
 
     <div id="photo-modal" onclick="this.style.display='none'">
@@ -268,7 +272,7 @@
             window.rendreListeParcours(fusion);
         };
 
-        window.sauvegarderParcoursComplet = async function(nomDefaut, distance, pointsArray, photosArray) {
+        window.sauvegarderParcoursComplet = async function(nomDefaut, distance, pointsArray, photosArray, etapesArray) {
             const nomRando = prompt("Nom de la randonnée :", nomDefaut);
             if (!nomRando) return;
 
@@ -281,6 +285,7 @@
                 distance: distance,
                 points: pointsClean,
                 photos: photosArray || [],
+                etapes: etapesArray || [],
                 date: new Date().toISOString()
             };
 
@@ -364,6 +369,10 @@
         let isPaused = false;
         let routeCoordinates = [];
         let lastRouteCoordinates = [];
+        let waypoints = [];
+        let lastWaypoints = [];
+        let waypointLayer = null;
+        let waypointPhotoTarget = null;
         let polyline = null;
         let importedRoutePolyline = null;
         let randoPhotos = [];
@@ -452,8 +461,8 @@
                 imgContainer.appendChild(badge);
 
                 const ouvrirEtTracer = () => {
-                    ouvrirFicheParcours(data.nom, data.distance || '0 km', 'Enregistrée', data.photos || []);
-                    chargerTraceCarte(data.points || []);
+                    ouvrirFicheParcours(data.nom, data.distance || '0 km', 'Enregistrée', data.photos || [], data.etapes || []);
+                    chargerTraceCarte(data.points || [], data.etapes || []);
                 };
 
                 imgContainer.addEventListener('click', ouvrirEtTracer);
@@ -501,12 +510,21 @@
             alert("Doublons locaux nettoyés !");
         };
 
-        function ouvrirFicheParcours(nom, longueur, duree, photos) {
+        function ouvrirFicheParcours(nom, longueur, duree, photos, etapes) {
             nomParcoursActuel = nom;
             photosParcoursActuel = photos || [];
             document.getElementById('modal-title').textContent = nomParcoursActuel;
             document.getElementById('modal-len').textContent = longueur;
             document.getElementById('modal-dur').textContent = duree;
+            const etapesEl = document.getElementById('modal-etapes');
+            etapesEl.innerHTML = '';
+            (etapes || []).forEach((e, i) => {
+                const row = document.createElement('div');
+                row.textContent = `📍 ${i + 1}. ${e.nom || 'Étape'}${e.note ? ' — ' + e.note : ''}${e.heure ? ' (' + e.heure + ')' : ''}`;
+                row.style.cssText = 'padding:6px 0;border-bottom:1px solid #e2e8f0;';
+                etapesEl.appendChild(row);
+                if (e.photo) { const img = document.createElement('img'); img.src = e.photo; img.style.cssText = 'width:120px;border-radius:8px;margin:6px 0;'; etapesEl.appendChild(img); }
+            });
             rafraichirModalPhotos();
             document.getElementById('parcours-modal').style.display = 'flex';
         }
@@ -585,6 +603,32 @@
                 await requestWakeLock();
             }
         });
+
+        function afficherEtapes(etapes) {
+            if (!map) return;
+            if (waypointLayer) { map.removeLayer(waypointLayer); }
+            waypointLayer = L.layerGroup().addTo(map);
+            (etapes || []).forEach((e) => {
+                const m = L.marker([e.lat, e.lng]).addTo(waypointLayer);
+                const div = document.createElement('div');
+                const titre = document.createElement('b'); titre.textContent = '📍 ' + (e.nom || 'Étape');
+                div.appendChild(titre);
+                if (e.note) { const n = document.createElement('div'); n.textContent = e.note; div.appendChild(n); }
+                if (e.heure) { const h = document.createElement('div'); h.textContent = e.heure; div.appendChild(h); }
+                if (e.photo) { const img = document.createElement('img'); img.src = e.photo; img.style.cssText = 'width:160px;border-radius:8px;margin-top:6px;'; div.appendChild(img); }
+                m.bindPopup(div);
+            });
+            const list = document.getElementById('waypoints-list');
+            if (list) {
+                list.innerHTML = '';
+                (etapes || []).forEach((e, i) => {
+                    const row = document.createElement('div');
+                    row.textContent = `📍 ${i + 1}. ${e.nom || 'Étape'}${e.note ? ' — ' + e.note : ''}`;
+                    row.style.cssText = 'padding:6px 0;border-bottom:1px solid #e2e8f0;';
+                    list.appendChild(row);
+                });
+            }
+        }
 
         function initApp(lat, lon, zoom) {
             if (map) return;
@@ -688,11 +732,12 @@
             input.value = "";
         }
 
-        function chargerTraceCarte(points) {
+        function chargerTraceCarte(points, etapes) {
             if (!points || points.length === 0) return;
             window.effacerTraceImportee();
             importedRoutePolyline = L.polyline(points.map((p) => [p.lat, p.lng]), { color: '#9333ea', weight: 5, opacity: 0.9 }).addTo(map);
             map.fitBounds(importedRoutePolyline.getBounds(), { padding: [50, 50] });
+            afficherEtapes(etapes || []);
             document.getElementById('bottom-sheet').classList.add('minimized');
             setTimeout(() => { if (map) map.invalidateSize(); }, 300);
         }
@@ -782,6 +827,9 @@
                 btnTracking.textContent = '⏹ Arrêter la randonnée';
                 btnTracking.classList.add('active');
                 btnPause.style.display = 'flex';
+                document.getElementById('btn-waypoint').style.display = 'flex';
+                waypoints = [];
+                afficherEtapes(waypoints);
                 btnExport.style.display = 'none';
                 routeCoordinates = [];
                 totalDistance = 0;
@@ -811,6 +859,8 @@
                 btnTracking.textContent = '▶ Démarrer la randonnée';
                 btnTracking.classList.remove('active');
                 btnPause.style.display = 'none';
+                document.getElementById('btn-waypoint').style.display = 'none';
+                lastWaypoints = [...waypoints];
                 clearInterval(timerInterval);
                 if (wakeLock !== null) {
                     wakeLock.release();
@@ -819,11 +869,35 @@
                 if (routeCoordinates.length > 0) {
                     lastRouteCoordinates = [...routeCoordinates];
                     btnExport.style.display = 'flex';
-                    await window.sauvegarderParcoursComplet(`Rando du ${new Date().toLocaleDateString()}`, (totalDistance / 1000).toFixed(2) + ' km', routeCoordinates, randoPhotos);
+                    await window.sauvegarderParcoursComplet(`Rando du ${new Date().toLocaleDateString()}`, (totalDistance / 1000).toFixed(2) + ' km', routeCoordinates, randoPhotos, waypoints);
                 }
                 routeCoordinates = [];
                 if (polyline) polyline.setLatLngs([]);
             }
+        });
+
+        document.getElementById('btn-waypoint').addEventListener('click', () => {
+            if (!marker) { alert("Position GPS pas encore trouvée, attends quelques secondes."); return; }
+            const pos = marker.getLatLng();
+            const nom = prompt("Nom de cette étape :", `Étape ${waypoints.length + 1}`);
+            if (nom === null) return;
+            const note = prompt("Note (à visiter, remarque...) :", "") || "";
+            const etape = { nom: nom || `Étape ${waypoints.length + 1}`, note: note, lat: pos.lat, lng: pos.lng, heure: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }), photo: null };
+            waypoints.push(etape);
+            afficherEtapes(waypoints);
+            if (confirm("Ajouter une photo à cette étape ?")) {
+                waypointPhotoTarget = etape;
+                document.getElementById('waypointPhotoInput').click();
+            }
+        });
+        document.getElementById('waypointPhotoInput').addEventListener('change', (e) => {
+            const input = e.target;
+            if (!input.files || !input.files[0] || !waypointPhotoTarget) return;
+            compresserPhoto(input.files[0], (base64) => {
+                waypointPhotoTarget.photo = base64;
+                afficherEtapes(waypoints);
+            });
+            input.value = "";
         });
 
         btnPause.addEventListener('click', () => {
@@ -844,7 +918,9 @@
         btnExport.addEventListener('click', () => {
             const pts = routeCoordinates.length ? routeCoordinates : lastRouteCoordinates;
             if (pts.length === 0) return;
-            let gpxData = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="RandoOffline">\n  <trk>\n    <name>Ma Randonnée</name>\n    <trkseg>\n`;
+            let gpxData = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="RandoOffline">\n`;
+            (waypoints.length ? waypoints : lastWaypoints).forEach((e) => { const esc = (t) => String(t || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); gpxData += '  <wpt lat="' + e.lat + '" lon="' + e.lng + '"><name>' + esc(e.nom) + '</name><desc>' + esc(e.note) + '</desc></wpt>\n'; });
+            gpxData += '  <trk>\n    <name>Ma Randonnée</name>\n    <trkseg>\n';
             pts.forEach((pt) => {
                 gpxData += `      <trkpt lat="${pt.lat}" lon="${pt.lng}"></trkpt>\n`;
             });

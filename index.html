@@ -371,8 +371,7 @@
                 });
                 btnAuth.addEventListener('click', async () => {
                     if (currentUser) {
-                        const choix = prompt("Tu es connecté. Ton identifiant unique (à donner à Jennyfer pour verrouiller Firebase) :\n\nÉcris DECONNECTER pour te déconnecter.", currentUser.uid);
-                        if (choix && choix.trim().toUpperCase() === 'DECONNECTER') await signOut(auth);
+                        if (confirm("Tu es connecté avec ton compte Google.\n\nTe déconnecter ?")) await signOut(auth);
                     } else {
                         try { await signInWithPopup(auth, new GoogleAuthProvider()); }
                         catch (e) { alert("Connexion Google impossible : " + (e.code || e.message)); }

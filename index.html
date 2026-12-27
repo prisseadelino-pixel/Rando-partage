@@ -120,6 +120,7 @@
         <button class="float-btn" id="btn-locate" style="background: #0f172a; color: white;" title="Ma position">📍</button>
         <button class="float-btn" id="btn-heading" title="Sens de marche en haut">🧭</button>
         <button class="float-btn" id="btn-toggle-sheet" style="background: #0284c7; color: white;" title="Réduire/Agrandir">↕</button>
+        <button id="btn-waypoint-side" style="display:none;background:#ffffff;color:#16a34a;border:2px solid #16a34a;border-radius:999px;padding:7px 11px;font-weight:700;font-size:0.78rem;cursor:pointer;box-shadow:0 4px 12px rgba(22,163,74,0.35);">📍 Étape</button>
         <button id="btn-start-side" style="background:#16a34a;color:white;border:none;border-radius:999px;padding:7px 11px;font-weight:700;font-size:0.78rem;cursor:pointer;box-shadow:0 4px 12px rgba(22,163,74,0.35);">▶ Démarrer</button>
     </div>
 
@@ -884,6 +885,7 @@
             setTimeout(() => { if (map) map.invalidateSize(); }, 300);
         });
         document.getElementById('btn-start-side').addEventListener('click', () => btnTracking.click());
+        document.getElementById('btn-waypoint-side').addEventListener('click', () => document.getElementById('btn-waypoint').click());
         document.getElementById('btn-nettoyer').addEventListener('click', nettoyerDoublonsLocaux);
         document.getElementById('btn-add-gpx').addEventListener('click', () => document.getElementById('gpxFileInput').click());
         document.getElementById('btn-camera-el').addEventListener('click', () => document.getElementById('cameraCaptureInput').click());
@@ -902,7 +904,7 @@
                 const btnSideOn = document.getElementById('btn-start-side'); btnSideOn.textContent = '⏹ Arrêter'; btnSideOn.style.background = '#e11d48';
                 btnTracking.classList.add('active');
                 btnPause.style.display = 'flex';
-                document.getElementById('btn-waypoint').style.display = 'flex';
+                document.getElementById('btn-waypoint').style.display = 'flex'; document.getElementById('btn-waypoint-side').style.display = 'block';
                 waypoints = [];
                 afficherEtapes(waypoints);
                 btnExport.style.display = 'none';
@@ -935,7 +937,7 @@
                 const btnSideOff = document.getElementById('btn-start-side'); btnSideOff.textContent = '▶ Démarrer'; btnSideOff.style.background = '#16a34a';
                 btnTracking.classList.remove('active');
                 btnPause.style.display = 'none';
-                document.getElementById('btn-waypoint').style.display = 'none';
+                document.getElementById('btn-waypoint').style.display = 'none'; document.getElementById('btn-waypoint-side').style.display = 'none';
                 lastWaypoints = [...waypoints];
                 clearInterval(timerInterval);
                 if (wakeLock !== null) {

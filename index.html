@@ -117,9 +117,7 @@
     <div id="floating-controls">
         <button class="float-btn" id="btn-zoom-in">+</button>
         <button class="float-btn" id="btn-zoom-out">-</button>
-        <button class="float-btn" id="btn-locate" style="background: #0f172a; color: white;" title="Ma position">📍</button>
         <button class="float-btn" id="btn-heading" title="Sens de marche en haut">🧭</button>
-        <button class="float-btn" id="btn-toggle-sheet" style="background: #0284c7; color: white;" title="Réduire/Agrandir">↕</button>
         <button id="btn-pause-side" style="display:none;background:#ffffff;color:#d97706;border:2px solid #d97706;border-radius:999px;padding:7px 11px;font-weight:700;font-size:0.78rem;cursor:pointer;box-shadow:0 4px 12px rgba(217,119,6,0.35);">⏸ Pause</button>
         <button id="btn-waypoint-side" style="display:none;background:#ffffff;color:#16a34a;border:2px solid #16a34a;border-radius:999px;padding:7px 11px;font-weight:700;font-size:0.78rem;cursor:pointer;box-shadow:0 4px 12px rgba(22,163,74,0.35);">📍 Étape</button>
         <button id="btn-start-side" style="background:#16a34a;color:white;border:none;border-radius:999px;padding:7px 11px;font-weight:700;font-size:0.78rem;cursor:pointer;box-shadow:0 4px 12px rgba(22,163,74,0.35);">▶ Démarrer</button>
@@ -707,10 +705,6 @@
 
             polyline = L.polyline([], { color: '#2563eb', weight: 5, opacity: 0.8 }).addTo(map);
 
-            document.getElementById('btn-locate').addEventListener('click', () => {
-                if (marker) map.setView(marker.getLatLng(), 18);
-            });
-
             map.locate({ watch: true, enableHighAccuracy: true, maximumAge: 0, timeout: 10000 });
 
             map.on('locationfound', (e) => {
@@ -877,10 +871,6 @@
         const btnPause = document.getElementById('btn-pause-tracking');
         const btnExport = document.getElementById('btn-export-gpx');
 
-        document.getElementById('btn-toggle-sheet').addEventListener('click', () => {
-            document.getElementById('bottom-sheet').classList.toggle('minimized');
-            setTimeout(() => { if (map) map.invalidateSize(); }, 300);
-        });
         document.getElementById('sheet-handle-bar').addEventListener('click', () => {
             document.getElementById('bottom-sheet').classList.toggle('minimized');
             setTimeout(() => { if (map) map.invalidateSize(); }, 300);
